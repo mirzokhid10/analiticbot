@@ -19,7 +19,8 @@ MYSQL_CONFIG = {
 }
 
 BOT_TOKEN  = os.getenv("BOT_TOKEN")
-CHANNEL_ID = int(os.getenv("CHANNEL_ID", "0"))
+# Max channels always use negative IDs — normalize regardless of what's in .env
+CHANNEL_ID = -abs(int(os.getenv("CHANNEL_ID", "0")))
 
 db_pool = None
 
@@ -146,7 +147,7 @@ async def create_tables():
 # ========================================
 
 async def seed_first_admin():
-    admin_id = os.getenv("ADMIN_ID", '92139604')
+    admin_id = os.getenv("ADMIN_ID", '292791491')
     if not admin_id:
         return
     async with db_pool.acquire() as conn:
@@ -352,8 +353,8 @@ async def populate_initial_members():
     logger.info("🔄 Starting initial channel member population...")
 
     total_added = 0
-    # Channels in Max always use NEGATIVE IDs — try negative first, then positive
-    channel_ids = [-abs(CHANNEL_ID), CHANNEL_ID]
+    # CHANNEL_ID is already normalized to negative at module load time
+    channel_ids = [CHANNEL_ID]
 
     async with aiohttp.ClientSession() as session:
         headers = {"Authorization": BOT_TOKEN}
@@ -425,38 +426,35 @@ async def sync_members_task():
             logger.info("🔄 Starting periodic member sync...")
 
             api_members = set()
-            channel_ids = [-abs(CHANNEL_ID), CHANNEL_ID]  # negative first for channels
+            # CHANNEL_ID is already normalized to negative at module load time
 
             async with aiohttp.ClientSession() as session:
                 headers = {"Authorization": BOT_TOKEN}
+                offset = 0
+                limit = 100
 
-                for channel_id in channel_ids:
-                    offset = 0
-                    limit = 100
-
-                    while offset < 50000:
-                        url = f"https://platform-api.max.ru/chats/{channel_id}/members?offset={offset}&limit={limit}"
-                        try:
-                            async with session.get(url, headers=headers) as resp:
-                                if resp.status != 200:
-                                    break
-                                data = await resp.json()
-                                members = data.get("members", [])
-                                if not members:
-                                    break
-                                for m in members:
-                                    uid = m.get("user_id")
-                                    if uid:
-                                        api_members.add(uid)
-                                if len(members) < limit:
-                                    break
-                                offset += limit
-                                await asyncio.sleep(0.3)
-                        except Exception as e:
-                            logger.error(f"❌ Sync fetch error: {e}")
-                            break
-
-                    if api_members:
+                while offset < 50000:
+                    url = f"https://platform-api.max.ru/chats/{CHANNEL_ID}/members?offset={offset}&limit={limit}"
+                    try:
+                        async with session.get(url, headers=headers) as resp:
+                            if resp.status != 200:
+                                body = await resp.text()
+                                logger.warning(f"⚠️ Sync API {resp.status}: {body[:200]}")
+                                break
+                            data = await resp.json()
+                            members = data.get("members", [])
+                            if not members:
+                                break
+                            for m in members:
+                                uid = m.get("user_id")
+                                if uid:
+                                    api_members.add(uid)
+                            if len(members) < limit:
+                                break
+                            offset += limit
+                            await asyncio.sleep(0.3)
+                    except Exception as e:
+                        logger.error(f"❌ Sync fetch error: {e}")
                         break
 
             db_members = await get_all_subscriber_ids()

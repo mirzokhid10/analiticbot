@@ -38,8 +38,9 @@ logger = logging.getLogger(__name__)
 # ========================================
 load_dotenv()
 BOT_TOKEN    = os.getenv("BOT_TOKEN")
-CHANNEL_LINK = os.getenv("CHANNEL_LINK", "https://max.ru/autoviborekb")
-CHANNEL_ID   = int(os.getenv("CHANNEL_ID", "74412594021827"))
+CHANNEL_LINK = os.getenv("CHANNEL_LINK", "https://max.ru/join/A_FpVRP8HVzlSkqBUvgAxhZwQ3aS_JNeS69-FJou_Bs")
+# Max channels always use negative IDs — normalize regardless of what's in .env
+CHANNEL_ID   = -abs(int(os.getenv("CHANNEL_ID", "76045014123971")))
 
 if not BOT_TOKEN:
     raise ValueError("BOT_TOKEN не найден в .env!")
@@ -77,6 +78,7 @@ async def send_subscribe_prompt(chat_id: int, user_name: str):
             f"Мы помогаем выгодно привозить автомобили из Азии и Европы под ключ.\n\n"
             f"📢 Для продолжения подпишитесь на наш канал 👇\n"
             f"После подписки нажмите кнопку *«Я подписался»*"
+            f"https://max.ru/join/A_FpVRP8HVzlSkqBUvgAxhZwQ3aS_JNeS69-FJou_Bs"
         ),
         attachments=[subscribe_keyboard()]
     )
@@ -94,6 +96,7 @@ async def send_welcome(chat_id: int, user_name: str):
             f"✅ Проверенные авто\n"
             f"✅ Полное сопровождение сделки\n\n"
             f"Напишите нам — поможем подобрать идеальный автомобиль!"
+            f"https://max.ru/join/A_FpVRP8HVzlSkqBUvgAxhZwQ3aS_JNeS69-FJou_Bs"
         )
     )
 
@@ -125,9 +128,19 @@ def parse_start_source(text: str) -> str | None:
 @dp.bot_started()
 async def bot_started_handler(event: BotStarted):
     user_id, user_name = get_user_info(event)
-    logger.info(f"🆕 Bot started: {user_name} (ID: {user_id})")
 
-    await upsert_user(user_id=user_id, first_name=user_name, source=None)
+    # Deep-link campaign payload arrives here (not in MessageCreated) on a
+    # user's very first contact with the bot — e.g. max.ru/<bot>?start=yandex_direct
+    source = (event.payload or "").strip() or None
+    logger.info(f"🆕 Bot started: {user_name} (ID: {user_id}) source='{source}'")
+
+    if source:
+        campaign = await get_campaign_by_slug(source)
+        if not campaign:
+            logger.info(f"  Unknown slug '{source}' — treating as direct")
+            source = None
+
+    await upsert_user(user_id=user_id, first_name=user_name, source=source)
 
     if not await is_subscribed(user_id):
         await send_subscribe_prompt(event.chat_id, user_name)
@@ -253,7 +266,8 @@ async def user_added_handler(event):
 
         # Only track our channel
         if hasattr(event, "chat_id"):
-            if event.chat_id != CHANNEL_ID and event.chat_id != -abs(CHANNEL_ID):
+            if event.chat_id != CHANNEL_ID:
+                logger.info(f"  Ignoring user_added for chat_id={event.chat_id} (not our channel {CHANNEL_ID})")
                 return
 
         user_id    = event.user.user_id
@@ -275,7 +289,8 @@ async def user_removed_handler(event):
             return
 
         if hasattr(event, "chat_id"):
-            if event.chat_id != CHANNEL_ID and event.chat_id != -abs(CHANNEL_ID):
+            if event.chat_id != CHANNEL_ID:
+                logger.info(f"  Ignoring user_removed for chat_id={event.chat_id} (not our channel {CHANNEL_ID})")
                 return
 
         user_id   = event.user.user_id
@@ -303,7 +318,7 @@ async def main():
 
     me = await bot.get_me()
     logger.info(f"✅ Бот: @{me.username} (ID: {me.user_id})")
-    logger.info(f"✅ Channel: {CHANNEL_LINK} (ID: {CHANNEL_ID})")
+    logger.info(f"✅ Channel: {CHANNEL_LINK} (ID: {CHANNEL_ID})")  # will always be negative
 
     # Set bot username for campaign links
     admin_module.BOT_USERNAME = "id662707047837_1_bot"
