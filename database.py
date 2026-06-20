@@ -163,7 +163,7 @@ async def seed_first_admin():
 
 
 # ========================================
-# USERS
+# USERSS
 # ========================================
 
 async def upsert_user(user_id: int, first_name: str = None, source: str = None):
